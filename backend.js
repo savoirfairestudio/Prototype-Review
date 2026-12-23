@@ -25,7 +25,7 @@ const Backend = (() => {
       const t = Object.fromEntries(tri.map(r => [r.comment_id, r]));
       return Object.fromEntries(rows.map(r => [r.id, {
         ...r.data, page: r.page_id || '', project: r.project_id, uid: r.author, author: r.author_name, team: r.author_team,
-        at: Date.parse(r.created_at), done: r.closed, status: t[r.id]?.status || (r.closed ? 'done' : 'todo'), who: t[r.id]?.who || []
+        at: Date.parse(r.created_at), done: r.closed, topic: r.topic || '', status: t[r.id]?.status || (r.closed ? 'done' : 'todo'), who: t[r.id]?.who || []
       }]));
     },
     replies: async () => Object.fromEntries((await all('replies')).map(r => [r.id, {
@@ -45,7 +45,7 @@ const Backend = (() => {
   };
 
   const pick = (o, drop) => Object.fromEntries(Object.entries(o).filter(([k, v]) => !drop.includes(k) && v !== undefined));
-  const OUTSIDE = ['page', 'project', 'uid', 'author', 'team', 'at', 'done', 'status', 'who'];
+  const OUTSIDE = ['page', 'project', 'uid', 'author', 'team', 'at', 'done', 'status', 'who', 'topic'];
   const save = {
     projects: async (id, d) => check(await sb.from('projects').upsert({ id, name: d.name })),
     pages: async (id, d) => check(await sb.from('pages').upsert({ id, project_id: d.project, data: pick(d, ['project']) })),
@@ -57,9 +57,12 @@ const Backend = (() => {
         d = { ...d, shot: (await B.assets.upload(b, { type: 'image/jpeg', project: d.project })).id };
       }
       const data = pick(d, OUTSIDE);
-      if (!old) check(await sb.from('comments').insert({ id, project_id: d.project, page_id: d.page || null, data }));
-      else if (JSON.stringify(data) !== JSON.stringify(pick(old, OUTSIDE))) {
-        if (!check(await sb.from('comments').update({ data }).eq('id', id).select('id')).length) throw new Error('not yours to edit');
+      if (!old) check(await sb.from('comments').insert({ id, project_id: d.project, page_id: d.page || null, topic: d.topic || null, data }));
+      else {
+        const row = {};
+        if (JSON.stringify(data) !== JSON.stringify(pick(old, OUTSIDE))) row.data = data;
+        if ((d.topic || '') !== (old.topic || '')) row.topic = d.topic || null;
+        if (Object.keys(row).length && !check(await sb.from('comments').update(row).eq('id', id).select('id')).length) throw new Error('not yours to edit');
       }
       if (B.isTeam && (old ? d.status !== old.status || JSON.stringify(d.who) !== JSON.stringify(old.who) : d.status !== 'todo' || d.who?.length))
         check(await sb.from('triage').upsert({ comment_id: id, project_id: d.project, status: d.status || 'todo', who: d.who || [] }));
